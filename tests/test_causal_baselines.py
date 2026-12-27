@@ -1,20 +1,28 @@
 """Online predictions must not depend on observations after the prediction time."""
+import numpy as np
 import pytest
 import torch
 
 from src.models.transformer_baseline import TransformerBaseline
 from src.models.retain import RETAIN
+from src.models.grud import GRUD
+from src.models.grud_paper import GRUDPaper
 
 
-@pytest.fixture(params=["transformer", "retain"])
-def model(request):
+@pytest.fixture(params=["transformer", "retain", "grud", "grud_paper"])
+def model(request, monkeypatch):
     torch.manual_seed(7)
     if request.param == "transformer":
         result = TransformerBaseline(n_features=4, d_model=16, nhead=2,
                                      num_encoder_layers=1, dim_feedforward=24,
                                      d_time=4, dropout=0)
-    else:
+    elif request.param == "retain":
         result = RETAIN(n_features=4, hidden_size=8, dropout=0)
+    elif request.param == "grud":
+        monkeypatch.setattr("src.models.grud.get_recency_thresholds_array", lambda: np.full(4, 3600.0, dtype=np.float32))
+        result = GRUD(n_features=4, hidden_size=8, n_layers=2, dropout=0)
+    else:
+        result = GRUDPaper(n_features=4, hidden_size=8, dropout=0)
     return result.eval()
 
 

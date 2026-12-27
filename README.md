@@ -11,6 +11,12 @@ IMST-Mamba investigates a three-state missingness taxonomy (*never observed*, *r
 > numbers below must not be used to rank models, claim subgroup superiority or
 > support clinical deployment. Retrain and re-evaluate the corrected baselines on
 > the same patient split before making any renewed comparison.
+>
+> **The `GRU-D` row is a variant, not the published GRU-D (found 2026-12-27).**
+> `src/models/grud.py` does not decay the hidden state and treats a never-observed
+> feature as a 10,000-hour gap. `src/models/grud_paper.py` follows Che et al. (2018)
+> and its recurrence is checked against PyPOTS in `tests/test_grud_paper.py`. It has
+> not been trained yet; include `--model grud_paper` in the re-run.
 
 
 ## Historical outputs — comparisons not currently valid
@@ -92,7 +98,8 @@ Triage/
 │   │   │   ├── temporal_decay.py
 │   │   │   └── time_embedding.py
 │   │   ├── transformer_baseline.py
-│   │   ├── grud.py
+│   │   ├── grud.py                # GRU-D variant (no hidden-state decay)
+│   │   ├── grud_paper.py          # GRU-D as published, checked against PyPOTS
 │   │   ├── lstm_baseline.py
 │   │   └── retain.py
 │   ├── data/
