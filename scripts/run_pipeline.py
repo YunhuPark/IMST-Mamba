@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 MODEL_REGISTRY = {
     "imst_mamba": ("src.models.imst_mamba", "build_model"),
     "grud": ("src.models.grud", "build_model"),
+    "grud_paper": ("src.models.grud_paper", "build_model"),
     "lstm": ("src.models.lstm_baseline", "build_model"),
     "transformer": ("src.models.transformer_baseline", "build_model"),
     "retain": ("src.models.retain", "build_model"),
@@ -36,6 +37,7 @@ MODEL_REGISTRY = {
 CONFIG_REGISTRY = {
     "imst_mamba": "configs/model_imst_mamba.yaml",
     "grud": "configs/model_grud.yaml",
+    "grud_paper": "configs/model_grud_paper.yaml",
     "lstm": "configs/model_lstm.yaml",
     "transformer": "configs/model_transformer.yaml",
     "retain": None,
