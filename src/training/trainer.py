@@ -90,6 +90,7 @@ def train(
     device: torch.device,
     use_multi_task: bool = False,
     seed: int = 42,
+    time_limit_min: Optional[float] = None,
 ) -> dict:
     """
     Train a model and return training history.
@@ -104,6 +105,7 @@ def train(
         device:         torch.device
         use_multi_task: use MultiTaskLoss (for IMST-Mamba)
         seed:           random seed (for naming)
+        time_limit_min: stop cleanly before this many minutes; the next call with the same save_dir resumes
 
     Returns:
         dict with training history
@@ -165,13 +167,35 @@ def train(
 
     history = {"train_loss": [], "val_auprc": [], "lr": []}
     global_step = 0
+    first_epoch = 1
+    started = time.time()
 
     model = model.to(device)
+
+    # Full training state, so a run cut off by a time limit continues exactly where it stopped
+    state_path = checkpoint.save_dir / f"{model_name}_s{seed}_state.pt"
+    if state_path.exists():
+        state = torch.load(state_path, map_location=device, weights_only=False)
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        early_stop.__dict__.update(state["early_stop"])
+        checkpoint.best_score = state["best_score"]
+        best_path = checkpoint.save_dir / f"{model_name}_s{seed}_best.pt"
+        checkpoint.best_path = best_path if best_path.exists() else None
+        history, global_step, first_epoch = state["history"], state["global_step"], state["epoch"] + 1
+        if history.get("stopped_by") == "time_limit":
+            del history["stopped_by"]
+        torch.set_rng_state(state["rng"].cpu())
+        logger.info(f"Resuming from epoch {state['epoch']}")
+        if history.get("stopped_by") in ("early_stopping", "max_epochs"):
+            logger.info("Already finished")
+            return history
 
     logger.info(f"Training {model_name} | seed={seed} | device={device} | amp={use_amp}")
     logger.info(f"Parameters: {sum(p.numel() for p in model.parameters() if p.requires_grad):,}")
 
-    for epoch in range(1, max_epochs + 1):
+    for epoch in range(first_epoch, max_epochs + 1):
         model.train()
         epoch_losses = []
         t0 = time.time()
@@ -245,8 +269,21 @@ def train(
         checkpoint.step(val_auprc, model, epoch)
         checkpoint.save_last(model, epoch)
 
+        minutes_used = (time.time() - started) / 60
         if early_stop.step(val_auprc):
-            logger.info(f"Early stopping at epoch {epoch}")
+            history["stopped_by"] = "early_stopping"
+        elif epoch == max_epochs:
+            history["stopped_by"] = "max_epochs"
+        elif time_limit_min and minutes_used + 1.2 * elapsed / 60 > time_limit_min:
+            history["stopped_by"] = "time_limit"
+        torch.save({
+            "epoch": epoch, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(), "early_stop": dict(early_stop.__dict__),
+            "best_score": checkpoint.best_score, "history": history, "global_step": global_step,
+            "rng": torch.get_rng_state(),
+        }, state_path)
+        if "stopped_by" in history:
+            logger.info(f"Stopped at epoch {epoch}: {history['stopped_by']}")
             break
 
     # Load best model

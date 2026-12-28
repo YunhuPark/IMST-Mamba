@@ -17,6 +17,12 @@ IMST-Mamba investigates a three-state missingness taxonomy (*never observed*, *r
 > feature as a 10,000-hour gap. `src/models/grud_paper.py` follows Che et al. (2018)
 > and its recurrence is checked against PyPOTS in `tests/test_grud_paper.py`. It has
 > not been trained yet; include `--model grud_paper` in the re-run.
+>
+> **The IMST-Mamba and `GRU-D` rows also came from an imputation bug (found 2026-12-28).**
+> Inputs are z-scored, but missing values were filled with the raw-unit means (heart rate about 85 instead of 0).
+> IMST-Mamba additionally received each measurement one hour late and lost it an hour after that. Both are fixed
+> and covered by `tests/test_imputation.py`. The ablation below was measured with the same bug.
+> `.github/workflows/retrain.yml` re-runs the comparison from the public data.
 
 
 ## Historical outputs — comparisons not currently valid
