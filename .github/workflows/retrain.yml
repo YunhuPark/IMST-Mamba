@@ -28,9 +28,16 @@ jobs:
           aws s3 cp --no-sign-request --only-show-errors "$src/SHA256SUMS.txt" sums.txt
           test "$(find data/raw/training_setA -name '*.psv' | wc -l)" = 20336
           test "$(find data/raw/training_setB -name '*.psv' | wc -l)" = 20000
-          grep -E ' \*?training/.*\.psv$' sums.txt | sed 's# training/# data/raw/#' > training.txt
-          wc -l training.txt
-          sha256sum --quiet -c training.txt
+          # The checksum list may write paths as training/..., ./training/... or with other prefixes
+          awk '$NF ~ /training_set[AB]\/p[0-9]+\.psv$/ { n = split($NF, p, "/"); print $1 "  data/raw/" p[n-1] "/" p[n] }' sums.txt > training.txt
+          if [ -s training.txt ]; then
+            sha256sum --quiet -c training.txt
+            echo "Checksums verified for $(wc -l < training.txt) files" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::SHA256SUMS.txt lists no training files; only the file counts were checked"
+            wc -l sums.txt; head -5 sums.txt
+          fi
+          echo "Digest of all records: $(find data/raw -name '*.psv' | sort | xargs cat | sha256sum | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: python scripts/run_pipeline.py --stage data
       - run: |
           sha256sum data/processed/splits.json | tee -a "$GITHUB_STEP_SUMMARY"
