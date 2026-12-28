@@ -1,10 +1,10 @@
 name: Retrain and evaluate
 
 # Re-runs the comparison from the open PhysioNet/CinC 2019 data (CC BY 4.0) on free CPU runners.
-# Start: push a tag `retrain-<date>`, or run it by hand. A job is limited to 6 hours, so IMST-Mamba continues over four of them.
+# Start: push a branch `retrain/<date>`, or run it by hand. A job is limited to 6 hours, so IMST-Mamba continues over four of them.
 on:
   push:
-    tags: ["retrain-*"]
+    branches: ["retrain/**"]
   workflow_dispatch:
 
 permissions:
