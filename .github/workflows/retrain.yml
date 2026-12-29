@@ -79,7 +79,9 @@ jobs:
 
   mamba-2:
     needs: [data, mamba-1]
-    if: ${{ !cancelled() && needs.data.result == 'success' }}
+    # Resume only when every seed finished. If a runner stops mid-run, skip this and the later
+    # stages instead of failing each job on a missing run-* artifact.
+    if: ${{ !cancelled() && needs.data.result == 'success' && needs.mamba-1.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -95,7 +97,7 @@ jobs:
 
   mamba-3:
     needs: [data, mamba-2]
-    if: ${{ !cancelled() && needs.data.result == 'success' }}
+    if: ${{ !cancelled() && needs.data.result == 'success' && needs.mamba-2.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -111,7 +113,7 @@ jobs:
 
   mamba-4:
     needs: [data, mamba-3]
-    if: ${{ !cancelled() && needs.data.result == 'success' }}
+    if: ${{ !cancelled() && needs.data.result == 'success' && needs.mamba-3.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -127,7 +129,8 @@ jobs:
 
   evaluate:
     needs: [data, baselines, mamba-4]
-    if: ${{ !cancelled() && needs.data.result == 'success' }}
+    # Only evaluate complete runs: every baseline and all four mamba stages must have succeeded.
+    if: ${{ !cancelled() && needs.data.result == 'success' && needs.baselines.result == 'success' && needs.mamba-4.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
