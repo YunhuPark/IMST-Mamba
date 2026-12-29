@@ -12,6 +12,8 @@ Features:
 from __future__ import annotations
 
 import logging
+import resource
+import sys
 import time
 from pathlib import Path
 from typing import Optional
@@ -30,6 +32,33 @@ from src.training.callbacks import EarlyStopping, ModelCheckpoint
 from src.utils.config_loader import get
 
 logger = logging.getLogger(__name__)
+
+
+def _current_rss_mb() -> Optional[float]:
+    """Resident memory of this process in MiB from /proc (Linux only; None elsewhere)."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024.0
+    except OSError:
+        pass
+    return None
+
+
+def _peak_rss_mb() -> float:
+    """Peak resident memory in MiB. getrusage reports KiB on Linux and bytes on macOS."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / (1024.0 * 1024.0) if sys.platform == "darwin" else peak / 1024.0
+
+
+def _rss_report() -> str:
+    current = _current_rss_mb()
+    peak = _peak_rss_mb()
+    if current is not None:
+        peak = max(peak, current)  # ru_maxrss can lag VmRSS by a fraction of a MiB
+    current_str = f"{current:.0f}MB" if current is not None else "n/a"
+    return f"rss={current_str} peak_rss={peak:.0f}MB"
 
 
 def _warmup_lr(optimizer, step: int, warmup_steps: int, base_lr: float) -> None:
@@ -194,6 +223,7 @@ def train(
 
     logger.info(f"Training {model_name} | seed={seed} | device={device} | amp={use_amp}")
     logger.info(f"Parameters: {sum(p.numel() for p in model.parameters() if p.requires_grad):,}")
+    logger.info(f"Memory before training: {_rss_report()}")
 
     for epoch in range(first_epoch, max_epochs + 1):
         model.train()
@@ -258,7 +288,8 @@ def train(
             f"loss={avg_loss:.4f} | "
             f"val_auprc={val_auprc:.4f} | "
             f"lr={optimizer.param_groups[0]['lr']:.2e} | "
-            f"time={elapsed:.1f}s"
+            f"time={elapsed:.1f}s | "
+            f"memory: {_rss_report()}"
         )
 
         if use_wandb:

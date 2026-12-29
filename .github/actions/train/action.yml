@@ -12,7 +12,10 @@ runs:
         name: data
     - shell: bash
       run: mkdir -p data && tar -C data -I zstd -xf data.tar.zst && rm data.tar.zst
+    # A missing saved run must not fail the job: report it and train this seed from scratch.
     - if: inputs.resume == 'true'
+      id: resume-artifact
+      continue-on-error: true
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: run-${{ inputs.model }}-${{ inputs.seed }}
@@ -22,7 +25,13 @@ runs:
         SEED: ${{ inputs.seed }}
         RESUME: ${{ inputs.resume }}
       run: |
-        if [ "$RESUME" = true ]; then tar -xf run.tar; fi
+        if [ "$RESUME" = true ]; then
+          if [ -f run.tar ] && tar -tf run.tar >/dev/null 2>&1; then
+            tar -xf run.tar
+          else
+            echo "::warning::resume requested but the run-$MODEL-$SEED artifact is missing or unreadable; starting seed $SEED from scratch"
+          fi
+        fi
         python scripts/run_pipeline.py --stage train --model "$MODEL" --seeds "$SEED" --time-limit-min 325
         dir="results/seed_$SEED"
         rm -f "$dir/checkpoints/${MODEL}_s${SEED}_last.pt"
