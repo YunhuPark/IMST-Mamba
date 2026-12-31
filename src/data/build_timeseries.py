@@ -32,6 +32,7 @@ import torch
 from tqdm import tqdm
 
 from src.utils.config_loader import load_config
+from src.data.split_validation import validate_splits, require_stay_files
 from src.utils.mimic_utils import FEATURE_NAMES, N_FEATURES, get_recency_thresholds_array
 
 logger = logging.getLogger(__name__)
@@ -193,6 +194,9 @@ def normalize_and_copy(processed_dir: Path, splits_dict: dict) -> None:
     Compute normalization stats from train split, apply to all splits,
     and save to processed_dir/{train,val,test}/.
     """
+    validate_splits(splits_dict)
+    for stay_ids in splits_dict.values():
+        require_stay_files(processed_dir / "raw", stay_ids)
     logger.info("Computing normalization stats from train split...")
     raw_dir = processed_dir / "raw"
 
@@ -203,8 +207,6 @@ def normalize_and_copy(processed_dir: Path, splits_dict: dict) -> None:
 
     for sid in tqdm(splits_dict["train"], desc="Stats"):
         p = raw_dir / f"stay_{sid}.pt"
-        if not p.exists():
-            continue
         data = torch.load(p, weights_only=True)
         x = data["x"].numpy()   # (T, F)
         m = data["m"].numpy()   # (T, F)
@@ -237,8 +239,6 @@ def normalize_and_copy(processed_dir: Path, splits_dict: dict) -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
         for sid in tqdm(stay_ids, desc=f"Normalizing {split_name}"):
             p = raw_dir / f"stay_{sid}.pt"
-            if not p.exists():
-                continue
             data = torch.load(p, weights_only=True)
             x = data["x"]
             m = data["m"]

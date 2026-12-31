@@ -131,6 +131,25 @@ Triage/
 └── tests/
 ```
 
+## Data split integrity checks
+
+Before normalization or loader construction, `splits.json` must contain exactly
+`train`, `val`, and `test`. Each must be a nonempty list of unique positive integer
+stay IDs, with no stay ID shared between splits. Both preprocessing paths check
+that every requested raw tensor exists before writing normalization statistics.
+The loaders also check the complete manifest and processed files before fast-mode
+sampling. Missing tensors now raise `FileNotFoundError` rather than silently
+reducing the requested cohort.
+
+These checks protect the saved stay-ID manifest; they do not independently prove
+that different stay IDs belong to different subjects. They do not retrain models,
+change the historical results, or resolve the pending imputation/retraining work.
+The regression tests use synthetic tensors only:
+
+```bash
+python -m pytest tests/test_split_integrity.py -q
+```
+
 ## Setup
 
 ### Requirements
