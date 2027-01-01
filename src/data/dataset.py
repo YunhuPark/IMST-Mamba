@@ -17,6 +17,7 @@ from torch.utils.data import Dataset, DataLoader
 
 import platform
 from src.utils.seed import worker_init_fn, make_worker_init_fn
+from src.data.split_validation import validate_splits, require_stay_files
 
 logger = logging.getLogger(__name__)
 
@@ -46,20 +47,12 @@ class SepsisDataset(Dataset):
         delta_t_scale: float = 3600.0,  # normalize delta_t to hours
     ):
         self.data_dir = Path(data_dir)
-        self.stay_ids = stay_ids
+        self.stay_ids = list(stay_ids)
         self.horizon = horizon
         self.max_seq_len = max_seq_len
         self.delta_t_scale = delta_t_scale
 
-        # Filter to existing files
-        self.stay_ids = [
-            sid for sid in stay_ids
-            if (self.data_dir / f"stay_{sid}.pt").exists()
-        ]
-        if len(self.stay_ids) < len(stay_ids):
-            logger.warning(
-                f"Missing {len(stay_ids) - len(self.stay_ids)} pt files in {data_dir}"
-            )
+        require_stay_files(self.data_dir, self.stay_ids)
 
     def __len__(self) -> int:
         return len(self.stay_ids)
@@ -172,6 +165,11 @@ def build_dataloaders(
     """Build train, val, and test DataLoaders from processed data."""
     with open(processed_dir / "splits.json") as f:
         splits = json.load(f)
+
+    # Validate the full cohort before fast-mode sampling can hide a missing file.
+    validate_splits(splits)
+    for split, stay_ids in splits.items():
+        require_stay_files(processed_dir / split, stay_ids)
 
     obs_window = cfg["data"]["observation_window"]
     batch_size = cfg["training"]["batch_size"]
