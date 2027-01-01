@@ -15,9 +15,7 @@ Architecture (per observation event):
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -68,7 +66,6 @@ class IMSTMamba(nn.Module):
         d_time:        time embedding dimension
         dropout:       dropout rate
         use_auxiliary: whether to include auxiliary prediction heads
-        stats_path:    path to normalization stats (for x_mean initialization)
     """
 
     def __init__(
@@ -81,7 +78,6 @@ class IMSTMamba(nn.Module):
         d_time: int = 64,
         dropout: float = 0.1,
         use_auxiliary: bool = True,
-        stats_path: Optional[str] = None,
     ):
         super().__init__()
         self.n_features = n_features
@@ -95,7 +91,7 @@ class IMSTMamba(nn.Module):
             init_decay_hours=tau_init_hours.tolist(),
         )
 
-        # Population mean for decay imputation (updated from stats.json)
+        # Population mean for decay imputation. Inputs are z-scored, so it is 0 (stats.json holds the raw-unit means).
         self.register_buffer("x_mean", torch.zeros(n_features))
 
         # ── Module 2: Missingness Encoder ────────────────────────────────────
@@ -152,16 +148,6 @@ class IMSTMamba(nn.Module):
                 nn.Linear(d_model // 4, 1),
             )
 
-        # Load normalization stats if available
-        if stats_path is not None:
-            self.load_stats(stats_path)
-
-    def load_stats(self, stats_path: str) -> None:
-        """Load x_mean from normalization stats file."""
-        with open(stats_path) as f:
-            stats = json.load(f)
-        self.x_mean = torch.tensor(stats["mean"], dtype=torch.float32)
-
     def forward(
         self,
         x: torch.Tensor,          # (B, T, F)  normalized feature values
@@ -188,10 +174,11 @@ class IMSTMamba(nn.Module):
 
         x_mean = self.x_mean.to(device)
 
-        # Running forward-fill for x_last: shift x by 1 step
-        # (use previous time step's observed value as "last value")
-        x_last = torch.zeros_like(x)
-        x_last[:, 1:] = x[:, :-1]
+        # Forward-fill including step t itself: where a feature is measured at t the decay layer must see that value,
+        # and later steps must keep decaying from it. Never-observed features start from the mean.
+        steps = torch.arange(T, device=device).view(1, T, 1)
+        last_step = torch.where(m > 0.5, steps, -1).cummax(dim=1).values       # (B, T, F), -1 = never observed
+        x_last = torch.where(last_step >= 0, x.gather(1, last_step.clamp(min=0)), x_mean)
 
         x_imputed, decay_factor = self.temporal_decay(
             s_hours=s_hours,
@@ -248,7 +235,7 @@ class IMSTMamba(nn.Module):
         return torch.sigmoid(out["logit_sepsis"]).squeeze(-1)
 
 
-def build_model(cfg: dict, stats_path: Optional[str] = None) -> IMSTMamba:
+def build_model(cfg: dict) -> IMSTMamba:
     """Instantiate IMST-Mamba from config dict."""
     m_cfg = cfg.get("model", {})
     return IMSTMamba(
@@ -260,5 +247,4 @@ def build_model(cfg: dict, stats_path: Optional[str] = None) -> IMSTMamba:
         d_time=m_cfg.get("d_time", 64),
         dropout=m_cfg.get("dropout", 0.1),
         use_auxiliary=m_cfg.get("use_auxiliary_tasks", True),
-        stats_path=stats_path,
     )

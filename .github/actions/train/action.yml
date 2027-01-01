@@ -1,0 +1,41 @@
+name: Train one model with one seed
+description: Trains until it finishes or the time budget runs out; a later job with resume=true continues from the saved state
+inputs:
+  model: { required: true, description: Model name in scripts/run_pipeline.py }
+  seed: { required: true, description: Random seed }
+  resume: { required: false, default: "false", description: Continue the previous job's run }
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: data
+    - shell: bash
+      run: mkdir -p data && tar -C data -I zstd -xf data.tar.zst && rm data.tar.zst
+    - if: inputs.resume == 'true'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: run-${{ inputs.model }}-${{ inputs.seed }}
+    - shell: bash
+      env:
+        MODEL: ${{ inputs.model }}
+        SEED: ${{ inputs.seed }}
+        RESUME: ${{ inputs.resume }}
+      run: |
+        if [ "$RESUME" = true ]; then tar -xf run.tar; fi
+        python scripts/run_pipeline.py --stage train --model "$MODEL" --seeds "$SEED" --time-limit-min 325
+        dir="results/seed_$SEED"
+        rm -f "$dir/checkpoints/${MODEL}_s${SEED}_last.pt"
+        tar -cf run.tar "$dir/checkpoints/${MODEL}_s${SEED}_best.pt" "$dir/checkpoints/${MODEL}_s${SEED}_state.pt" "$dir/${MODEL}_history.json"
+        python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+        import json, os
+        m, s = os.environ["MODEL"], os.environ["SEED"]
+        h = json.load(open(f"results/seed_{s}/{m}_history.json"))
+        print(f"{m} seed {s}: {len(h['val_auprc'])} epochs, best val AUPRC {max(h['val_auprc']):.4f}, {h.get('stopped_by')}")
+        PY
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: run-${{ inputs.model }}-${{ inputs.seed }}
+        path: run.tar
+        overwrite: true
+        retention-days: 30

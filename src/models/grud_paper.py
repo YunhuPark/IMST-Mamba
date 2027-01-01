@@ -50,7 +50,7 @@ class GRUDPaper(nn.Module):
     def __init__(self, n_features: int = N_FEATURES, hidden_size: int = 256, dropout: float = 0.1):
         super().__init__()
         self.hidden_size = hidden_size
-        self.register_buffer("x_mean", torch.zeros(n_features))  # filled from stats.json, as for grud.py
+        self.register_buffer("x_mean", torch.zeros(n_features))  # inputs are z-scored, so the mean is 0
         self.decay_x = TemporalDecay(n_features, n_features, diag=True)
         self.decay_h = TemporalDecay(n_features, hidden_size)
         self.cell = nn.GRUCell(2 * n_features + hidden_size, hidden_size)

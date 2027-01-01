@@ -1,0 +1,150 @@
+name: Retrain and evaluate
+
+# Re-runs the comparison from the open PhysioNet/CinC 2019 data (CC BY 4.0) on free CPU runners.
+# Start: push a branch `retrain/<date>`, or run it by hand. A job is limited to 6 hours, so IMST-Mamba continues over four of them.
+on:
+  push:
+    branches: ["retrain/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retrain-${{ github.ref }}
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+      - name: Download from PhysioNet's open data bucket
+        run: |
+          src=s3://physionet-open/challenge-2019/1.0.0
+          aws s3 sync --no-sign-request --only-show-errors "$src/training/" data/raw/
+          aws s3 cp --no-sign-request --only-show-errors "$src/SHA256SUMS.txt" sums.txt
+          test "$(find data/raw/training_setA -name '*.psv' | wc -l)" = 20336
+          test "$(find data/raw/training_setB -name '*.psv' | wc -l)" = 20000
+          # The checksum list may write paths as training/..., ./training/... or with other prefixes
+          awk '$NF ~ /training_set[AB]\/p[0-9]+\.psv$/ { n = split($NF, p, "/"); print $1 "  data/raw/" p[n-1] "/" p[n] }' sums.txt > training.txt
+          if [ -s training.txt ]; then
+            sha256sum --quiet -c training.txt
+            echo "Checksums verified for $(wc -l < training.txt) files" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::SHA256SUMS.txt lists no training files; only the file counts were checked"
+            wc -l sums.txt; head -5 sums.txt
+          fi
+          echo "Digest of all records: $(find data/raw -name '*.psv' | sort | xargs cat | sha256sum | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python scripts/run_pipeline.py --stage data
+      - run: |
+          sha256sum data/processed/splits.json | tee -a "$GITHUB_STEP_SUMMARY"
+          tar -C data -I 'zstd -T0' --exclude=processed/raw -cf data.tar.zst processed interim
+          ls -lh data.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: data, path: data.tar.zst, retention-days: 5, compression-level: 0 }
+
+  baselines:
+    needs: data
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [grud_paper, grud, lstm, transformer]
+        seed: [42, 123, 456]
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/train
+        with: { model: "${{ matrix.model }}", seed: "${{ matrix.seed }}" }
+
+  mamba-1:
+    needs: data
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [42, 123, 456]
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/train
+        with: { model: imst_mamba, seed: "${{ matrix.seed }}" }
+
+  mamba-2:
+    needs: [data, mamba-1]
+    if: ${{ !cancelled() && needs.data.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [42, 123, 456]
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/train
+        with: { model: imst_mamba, seed: "${{ matrix.seed }}", resume: "true" }
+
+  mamba-3:
+    needs: [data, mamba-2]
+    if: ${{ !cancelled() && needs.data.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [42, 123, 456]
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/train
+        with: { model: imst_mamba, seed: "${{ matrix.seed }}", resume: "true" }
+
+  mamba-4:
+    needs: [data, mamba-3]
+    if: ${{ !cancelled() && needs.data.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [42, 123, 456]
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/train
+        with: { model: imst_mamba, seed: "${{ matrix.seed }}", resume: "true" }
+
+  evaluate:
+    needs: [data, baselines, mamba-4]
+    if: ${{ !cancelled() && needs.data.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: data }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: run-*, path: runs }
+      - run: |
+          mkdir -p data && tar -C data -I zstd -xf data.tar.zst
+          for f in runs/*/run.tar; do tar -xf "$f"; done
+          python scripts/evaluate_rerun.py --out results/rerun --bootstrap 500
+          mkdir -p results/rerun/histories
+          for f in results/seed_*/*_history.json; do cp "$f" "results/rerun/histories/$(basename "$(dirname "$f")")_$(basename "$f")"; done
+          echo "{\"commit\": \"$GITHUB_SHA\", \"run\": \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\"}" > results/rerun/source.json
+          cat results/rerun/table.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: evaluation, path: results/rerun, retention-days: 90 }

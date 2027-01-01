@@ -69,13 +69,13 @@ def run_training(
     model_name: str,
     seeds: list[int],
     save_dir: Path,
+    time_limit_min: float | None = None,
 ) -> None:
     import importlib
     from src.data.dataset import build_dataloaders
     from src.training.trainer import train
 
     processed_dir = Path(cfg["data"]["processed_dir"])
-    stats_path = processed_dir / "stats.json"
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     logger.info(f"Training {model_name} on {device}")
@@ -96,16 +96,8 @@ def run_training(
         mod = importlib.import_module(module_path)
         build_fn = getattr(mod, fn_name)
 
-        if model_name == "imst_mamba" and stats_path.exists():
-            model = build_fn(model_cfg, stats_path=str(stats_path))
-        else:
-            model = build_fn(model_cfg)
-
-        # Load stats for GRU-D x_mean
-        if hasattr(model, "x_mean") and stats_path.exists():
-            with open(stats_path) as f:
-                stats = json.load(f)
-            model.x_mean = torch.tensor(stats["mean"], dtype=torch.float32)
+        # x_mean stays 0: the tensors are z-scored, and the means in stats.json are in raw units (HR ~ 85)
+        model = build_fn(model_cfg)
 
         # DataLoaders
         train_loader, val_loader, test_loader = build_dataloaders(
@@ -124,6 +116,7 @@ def run_training(
             device=device,
             use_multi_task=(model_name == "imst_mamba"),
             seed=seed,
+            time_limit_min=time_limit_min,
         )
 
         # Save history
@@ -233,8 +226,11 @@ def main():
     parser.add_argument("--seeds", nargs="+", type=int, default=[42, 123, 456])
     parser.add_argument("--config", default="configs/base.yaml")
     parser.add_argument("--fast", action="store_true", help="Use 10%% of data for quick validation")
+    parser.add_argument("--time-limit-min", type=float, default=None,
+                        help="Stop cleanly before this many minutes per seed; run again to resume")
     args = parser.parse_args()
 
+    Path("results/logs").mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
@@ -243,8 +239,6 @@ def main():
             logging.FileHandler("results/logs/pipeline.log"),
         ],
     )
-
-    Path("results/logs").mkdir(parents=True, exist_ok=True)
 
     cfg = load_config(args.config)
     save_dir = Path(cfg.get("logging", {}).get("save_dir", "results"))
@@ -257,7 +251,7 @@ def main():
             cfg["training"]["fast_mode"] = True
         models_to_train = list(MODEL_REGISTRY.keys()) if args.stage == "all" else [args.model]
         for model_name in models_to_train:
-            run_training(cfg, model_name, args.seeds, save_dir)
+            run_training(cfg, model_name, args.seeds, save_dir, args.time_limit_min)
 
     if args.stage in ("all", "evaluate"):
         run_evaluation(cfg, save_dir)
